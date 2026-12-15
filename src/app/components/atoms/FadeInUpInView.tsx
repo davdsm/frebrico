@@ -1,5 +1,61 @@
 import React from "react";
-import { motion } from "framer-motion";
+import { motion, useInView } from "framer-motion";
+
+export type ViewportAmount = number | "some" | "all";
+
+/**
+ * True once the node is on screen.
+ * IntersectionObserver inside a transformed page transition often misses the
+ * first paint and only updates on scroll — the rect checks cover that case.
+ * For a numeric amount, a visible slice is enough so tall product grids
+ * don't stay hidden until 15% of the whole list fits in the viewport.
+ */
+export function useRevealInView(
+  ref: React.RefObject<HTMLElement | null>,
+  amount: ViewportAmount = "some",
+  watch?: unknown
+) {
+  const isInView = useInView(ref, { once: true, amount });
+  const [alreadyVisible, setAlreadyVisible] = React.useState(false);
+
+  React.useEffect(() => {
+    let cancelled = false;
+    const check = () => {
+      if (cancelled) return;
+      const node = ref.current;
+      if (!node) return;
+      const rect = node.getBoundingClientRect();
+      const vh = window.innerHeight || document.documentElement.clientHeight;
+      const vw = window.innerWidth || document.documentElement.clientWidth;
+      const visibleH = Math.min(rect.bottom, vh) - Math.max(rect.top, 0);
+      const visibleW = Math.min(rect.right, vw) - Math.max(rect.left, 0);
+      if (visibleH <= 0 || visibleW <= 0) return;
+      if (amount === "all") {
+        if (rect.top >= 0 && rect.bottom <= vh && rect.left >= 0 && rect.right <= vw) {
+          setAlreadyVisible(true);
+        }
+        return;
+      }
+      if (typeof amount === "number") {
+        const ratio = rect.height > 0 ? visibleH / rect.height : 1;
+        if (ratio >= amount || visibleH >= 24) setAlreadyVisible(true);
+        return;
+      }
+      setAlreadyVisible(true);
+    };
+
+    check();
+    const raf = requestAnimationFrame(check);
+    const timers = [80, 350, 700].map((ms) => window.setTimeout(check, ms));
+    return () => {
+      cancelled = true;
+      cancelAnimationFrame(raf);
+      timers.forEach((id) => window.clearTimeout(id));
+    };
+  }, [ref, amount, watch]);
+
+  return isInView || alreadyVisible;
+}
 
 const defaultEase = [0.22, 1, 0.36, 1];
 
@@ -16,7 +72,7 @@ interface FadeInUpInViewProps {
    * Prefer "some" for tall sections (tables) — a numeric fraction can never
    * be reached when element height × amount > viewport height.
    */
-  amount?: number | "some" | "all";
+  amount?: ViewportAmount;
 }
 
 /**
@@ -30,11 +86,14 @@ export function FadeInUpInView({
   delay = 0,
   amount = "some",
 }: FadeInUpInViewProps) {
+  const ref = React.useRef<HTMLDivElement>(null);
+  const revealed = useRevealInView(ref, amount);
+
   return (
     <motion.div
+      ref={ref}
       initial={{ opacity: 0, y }}
-      whileInView={{ opacity: 1, y: 0 }}
-      viewport={{ once: true, amount }}
+      animate={revealed ? { opacity: 1, y: 0 } : { opacity: 0, y }}
       transition={{ duration, delay, ease: defaultEase }}
       className={className}
     >

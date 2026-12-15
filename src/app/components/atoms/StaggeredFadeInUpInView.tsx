@@ -1,5 +1,6 @@
 import React from "react";
 import { motion } from "framer-motion";
+import { useRevealInView, type ViewportAmount } from "./FadeInUpInView";
 
 const defaultEase = [0.22, 1, 0.36, 1];
 
@@ -17,8 +18,8 @@ interface StaggeredFadeInUpInViewProps extends React.HTMLAttributes<HTMLDivEleme
   className?: string;
   /** Stagger delay between each item (seconds). */
   stagger?: number;
-  /** Viewport amount (0-1) that must be visible to trigger. */
-  amount?: number;
+  /** Viewport amount that must be visible. "some" reveals as soon as any part is on screen. */
+  amount?: ViewportAmount;
 }
 
 /**
@@ -26,18 +27,25 @@ interface StaggeredFadeInUpInViewProps extends React.HTMLAttributes<HTMLDivEleme
  */
 export const StaggeredFadeInUpInView = React.forwardRef<HTMLDivElement, StaggeredFadeInUpInViewProps>(
   function StaggeredFadeInUpInView(
-    { children, className, stagger = 0.1, amount = 0.15, ...rest },
+    { children, className, stagger = 0.1, amount = "some", ...rest },
     ref
   ) {
     const items = React.Children.toArray(children ?? null);
+    const localRef = React.useRef<HTMLDivElement>(null);
+    const setRefs = (node: HTMLDivElement | null) => {
+      localRef.current = node;
+      if (typeof ref === "function") ref(node);
+      else if (ref) ref.current = node;
+    };
+    const revealed = useRevealInView(localRef, amount, items.length);
 
     return (
       <motion.div
-        ref={ref}
+        ref={setRefs}
         initial="hidden"
-        whileInView="visible"
-        viewport={{ once: true, amount }}
+        animate={revealed ? "visible" : "hidden"}
         variants={{
+          hidden: {},
           visible: {
             transition: {
               staggerChildren: stagger,
