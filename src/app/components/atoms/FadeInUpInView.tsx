@@ -1,5 +1,5 @@
 import React from "react";
-import { motion, useInView } from "framer-motion";
+import { motion, useInView, useReducedMotion } from "framer-motion";
 
 export type ViewportAmount = number | "some" | "all";
 
@@ -57,7 +57,7 @@ export function useRevealInView(
   return isInView || alreadyVisible;
 }
 
-const defaultEase = [0.22, 1, 0.36, 1];
+export const revealEase = [0.22, 1, 0.36, 1] as const;
 
 interface FadeInUpInViewProps {
   children?: React.ReactNode;
@@ -88,13 +88,17 @@ export function FadeInUpInView({
 }: FadeInUpInViewProps) {
   const ref = React.useRef<HTMLDivElement>(null);
   const revealed = useRevealInView(ref, amount);
+  const reduceMotion = useReducedMotion();
+  const visible = reduceMotion || revealed;
 
   return (
     <motion.div
       ref={ref}
-      initial={{ opacity: 0, y }}
-      animate={revealed ? { opacity: 1, y: 0 } : { opacity: 0, y }}
-      transition={{ duration, delay, ease: defaultEase }}
+      initial={reduceMotion ? { opacity: 1, y: 0 } : { opacity: 0, y }}
+      animate={visible ? { opacity: 1, y: 0 } : { opacity: 0, y }}
+      transition={
+        reduceMotion ? { duration: 0 } : { duration, delay, ease: revealEase }
+      }
       className={className}
     >
       {children}
