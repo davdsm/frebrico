@@ -3,13 +3,6 @@ import { motion, useInView, useReducedMotion } from "framer-motion";
 
 export type ViewportAmount = number | "some" | "all";
 
-/**
- * True once the node is on screen.
- * IntersectionObserver inside a transformed page transition often misses the
- * first paint and only updates on scroll — the rect checks cover that case.
- * For a numeric amount, a visible slice is enough so tall product grids
- * don't stay hidden until 15% of the whole list fits in the viewport.
- */
 /** Ignore the entrance translateY so the hidden offset cannot hide the element from its own test. */
 function translationY(node: HTMLElement): number {
   const transform = window.getComputedStyle(node).transform;
@@ -32,13 +25,14 @@ function isOnScreen(node: HTMLElement, amount: ViewportAmount): boolean {
   const bottom = rect.bottom - shift;
   const vv = window.visualViewport;
   const viewTop = vv?.offsetTop ?? 0;
+  const viewLeft = vv?.offsetLeft ?? 0;
   const viewBottom = viewTop + (vv?.height ?? window.innerHeight ?? document.documentElement.clientHeight);
-  const viewRight = vv?.width ?? window.innerWidth ?? document.documentElement.clientWidth;
+  const viewRight = viewLeft + (vv?.width ?? window.innerWidth ?? document.documentElement.clientWidth);
   const visibleH = Math.min(bottom, viewBottom) - Math.max(top, viewTop);
-  const visibleW = Math.min(rect.right, viewRight) - Math.max(rect.left, 0);
+  const visibleW = Math.min(rect.right, viewRight) - Math.max(rect.left, viewLeft);
   if (visibleH <= 0 || visibleW <= 0) return false;
   if (amount === "all") {
-    return top >= viewTop && bottom <= viewBottom && rect.left >= 0 && rect.right <= viewRight;
+    return top >= viewTop && bottom <= viewBottom && rect.left >= viewLeft && rect.right <= viewRight;
   }
   if (typeof amount === "number") {
     const ratio = rect.height > 0 ? visibleH / rect.height : 1;
@@ -47,6 +41,13 @@ function isOnScreen(node: HTMLElement, amount: ViewportAmount): boolean {
   return true;
 }
 
+/**
+ * True once the node is on screen.
+ * IntersectionObserver inside a transformed page transition often misses the
+ * first paint and only updates on scroll — the rect checks cover that case.
+ * For a numeric amount, a visible slice is enough so tall product grids
+ * don't stay hidden until 15% of the whole list fits in the viewport.
+ */
 export function useRevealInView(
   ref: React.RefObject<HTMLElement | null>,
   amount: ViewportAmount = "some",
@@ -56,44 +57,75 @@ export function useRevealInView(
   const [alreadyVisible, setAlreadyVisible] = React.useState(false);
 
   React.useEffect(() => {
+    if (isInView) return;
+
     let done = false;
     let raf = 0;
     const timers: number[] = [];
+    let ro: ResizeObserver | null = null;
+
+    const detach = () => {
+      if (raf) {
+        cancelAnimationFrame(raf);
+        raf = 0;
+      }
+      for (const id of timers) window.clearTimeout(id);
+      timers.length = 0;
+      window.removeEventListener("scroll", onViewportChange, true);
+      window.removeEventListener("resize", onViewportChange);
+      window.visualViewport?.removeEventListener("resize", onViewportChange);
+      window.visualViewport?.removeEventListener("scroll", onViewportChange);
+      ro?.disconnect();
+      ro = null;
+    };
+
     const finish = () => {
       if (done) return;
       done = true;
+      detach();
       setAlreadyVisible(true);
     };
+
     const check = () => {
       if (done) return;
       const node = ref.current;
       if (node && isOnScreen(node, amount)) finish();
     };
 
-    check();
-    raf = requestAnimationFrame(check);
-    timers.push(...[80, 350, 700, 1200].map((ms) => window.setTimeout(check, ms)));
+    const schedule = () => {
+      if (done || raf) return;
+      raf = requestAnimationFrame(() => {
+        raf = 0;
+        check();
+      });
+    };
 
-    const onChange = () => check();
-    window.addEventListener("scroll", onChange, { passive: true, capture: true });
-    window.addEventListener("resize", onChange);
-    window.visualViewport?.addEventListener("resize", onChange);
-    window.visualViewport?.addEventListener("scroll", onChange);
-    const observed = ref.current;
-    const ro = typeof ResizeObserver !== "undefined" && observed ? new ResizeObserver(onChange) : null;
-    if (observed) ro?.observe(observed);
+    function onViewportChange() {
+      schedule();
+    }
+
+    check();
+    if (!done) {
+      schedule();
+      for (const ms of [80, 350, 700, 1200]) {
+        timers.push(window.setTimeout(check, ms));
+      }
+      window.addEventListener("scroll", onViewportChange, { passive: true, capture: true });
+      window.addEventListener("resize", onViewportChange);
+      window.visualViewport?.addEventListener("resize", onViewportChange);
+      window.visualViewport?.addEventListener("scroll", onViewportChange);
+      const observed = ref.current;
+      if (typeof ResizeObserver !== "undefined" && observed) {
+        ro = new ResizeObserver(() => schedule());
+        ro.observe(observed);
+      }
+    }
 
     return () => {
       done = true;
-      cancelAnimationFrame(raf);
-      timers.forEach((id) => window.clearTimeout(id));
-      window.removeEventListener("scroll", onChange, true);
-      window.removeEventListener("resize", onChange);
-      window.visualViewport?.removeEventListener("resize", onChange);
-      window.visualViewport?.removeEventListener("scroll", onChange);
-      ro?.disconnect();
+      detach();
     };
-  }, [ref, amount, watch]);
+  }, [ref, amount, watch, isInView]);
 
   return isInView || alreadyVisible;
 }
